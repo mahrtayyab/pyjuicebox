@@ -103,7 +103,8 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64
             python: "3.14"
-          - os: macos-latest
+          # Build both Mac architectures without depending on ARM64 runner capacity.
+          - os: macos-26-intel
             target: universal2
             python: "3.14"
           - os: windows-latest
@@ -138,6 +139,11 @@ jobs:
         run: |
           python -m pip install --no-index --find-links dist pyjuicebox
           python -m unittest discover -s tests -v
+      - name: Verify both macOS architectures
+        if: runner.os == 'macOS'
+        run: |
+          extension=$(python -c 'import juicebox.juicebox as native; print(native.__file__)')
+          xcrun lipo "$extension" -verify_arch x86_64 arm64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.os }}
