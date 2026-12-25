@@ -1,0 +1,165 @@
+name: Test and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a new version to PyPI (main only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pyjuicebox-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Check documentation
+        run: |
+          python -m pip install mkdocs==1.6.1
+          mkdocs build --strict
+      - name: Install wreq build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev cmake perl
+      - name: Build and install from the source archive
+        run: |
+          cargo fmt --check
+          python -m pip install maturin==1.16.0
+          maturin sdist --out dist
+          python -m pip install --no-build-isolation dist/*.tar.gz
+
+      - name: Fetch the software realm for integration tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: juicebox-systems/juicebox-software-realm
+          ref: ce48f826e71fca99b0ee7e0ec94223bb90f96827 # 0.3.0
+          path: realm
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: stable
+          cache-dependency-path: realm/go.sum
+      - run: go build -o jb-sw-realm ./cmd/jb-sw-realm
+        working-directory: realm
+      - name: Run tests against a temporary realm
+        env:
+          JB_SW_REALM: ${{ github.workspace }}/realm/jb-sw-realm
+        run: python -m unittest discover -s tests -v
+
+      - name: Check for an unpublished version
+        id: release
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+        shell: python
+        run: |
+          import os
+          from importlib.metadata import version
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          current = version("pyjuicebox")
+          try:
+              with urlopen(f"https://pypi.org/pypi/pyjuicebox/{current}/json", timeout=30):
+                  print(f"{current} is already on PyPI; skipping release.")
+          except HTTPError as exc:
+              if exc.code != 404:
+                  raise
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("publish=true", file=output)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-source
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    needs: source
+    if: github.event_name != 'push' || needs.source.outputs.publish == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64
+            python: "3.10"
+          - os: ubuntu-24.04-arm
+            target: aarch64
+            python: "3.14"
+          - os: macos-latest
+            target: universal2
+            python: "3.14"
+          - os: windows-latest
+            target: x86_64
+            python: "3.14"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Configure NASM and libclang on Windows
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm -y --no-progress
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
+          "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
+      - name: Locate Xcode libclang
+        if: runner.os == 'macOS'
+        run: echo "LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib" >> "$GITHUB_ENV"
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: v1.16.0
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          before-script-linux: dnf install -y clang clang-devel cmake perl-core
+          args: --release --locked --out dist -i ${{ runner.os == 'Linux' && 'python3.12' || 'python' }}
+      - name: Install and test the wheel
+        run: |
+          python -m pip install --no-index --find-links dist pyjuicebox
+          python -m unittest discover -s tests -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: [source, wheels]
+    if: github.ref == 'refs/heads/main' && needs.source.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pyjuicebox/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Publish via PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true

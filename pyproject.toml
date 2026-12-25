@@ -1,0 +1,32 @@
+[build-system]
+requires = ["maturin>=1.11.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "pyjuicebox"
+dynamic = ["version"]
+description = "Async Python bindings for the Juicebox Rust SDK for PIN-protected secret storage and recovery"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE*"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Framework :: AsyncIO",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Documentation = "https://mahrtayyab.github.io/pyjuicebox_docs/"
+
+[tool.maturin]
+python-source = "python"
+module-name = "juicebox"
+locked = true
+# The SDK crates inherit their versions and dependencies from this workspace.
+include = [
+    { path = "sdk/Cargo.toml", format = "sdist" },
+    { path = "rust-toolchain.toml", format = "sdist" },
+]

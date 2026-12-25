@@ -1,0 +1,13 @@
+/target/
+/dist/
+/site/
+/.venv/
+/.idea/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env

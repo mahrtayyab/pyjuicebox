@@ -1,0 +1,11 @@
+site_name: pyjuicebox
+site_url: https://mahrtayyab.github.io/pyjuicebox_docs/
+site_description: Async Python client for PIN-protected Juicebox secrets
+theme: readthedocs
+nav:
+  - Get started: index.md
+  - Installation: installation.md
+  - Realms and authentication: configuration.md
+  - Manage secrets: secrets.md
+  - Proxies and headers: proxies.md
+  - API reference: api.md
